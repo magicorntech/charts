@@ -32,6 +32,25 @@ global:
       imagePullSecrets: []
       command: []
       args: []
+    # App containers as a list (2.8.0, opt-in). Empty (default) -> the single
+    # container from `image` above, byte-identical to before. When set:
+    #   - the primary image is containers[0].image.uri, or image.uri above
+    #     when that is empty (so a CI `--set global.deployment.image.uri=...`
+    #     keeps working; `--set` on a list index would replace the whole
+    #     list). Setting both fails. image.imagePullSecrets stays above, it
+    #     is pod-level;
+    #   - containers[0] is the PRIMARY container: `image` (uri, pullPolicy,
+    #     command, args — same shape as above), optional `name` (defaults to
+    #     the release name) and extra `volumeMounts`. Its env, probes,
+    #     resources, lifecycle, securityContext and ports still come from
+    #     the keys below / global.security / global.service (load-balancer
+    #     health checks are derived from them);
+    #   - containers[1..] are more containers in the same pod: `name`, `image`
+    #     (same shape), and their own env / resources / readiness / liveness /
+    #     startup / lifecycle / securityContext / volumeMounts;
+    #   - any other core/v1 Container field is passed through verbatim.
+    # Hooks and cronjobs run with the primary container's image.
+    containers: []
     env: []
     replicaCount: 1
     resources: {}
@@ -70,6 +89,25 @@ global:
     affinity: {}
     tolerations: []
     topologySpreadConstraints: []
+    # Raw pod-volume escape hatch for volumes the chart has no dedicated key
+    # for (emptyDir with a sizeLimit, projected, hostPath, a ConfigMap for a
+    # sidecar, ...). Both are plain core/v1 Volume / VolumeMount lists,
+    # appended after the chart-managed volumes (configMap, pvc, gcp secrets).
+    # Empty by default -> byte-identical render to before these keys existed.
+    # Applies to the Deployment, Argo Rollout and StatefulSet pod templates
+    # (on the statefulset chart `storage` is the volumeClaimTemplate).
+    extraVolumes: []
+    extraVolumeMounts: []
+    # Raw init containers (plain core/v1 Container list), rendered as the
+    # pod's initContainers: a one-shot init step, or a native sidecar with
+    # `restartPolicy: Always` (Kubernetes 1.29+; started before and stopped
+    # after the app containers, so it sees their last writes on shutdown).
+    # volumeMounts may reference an extraVolumes entry or an enabled
+    # chart-managed volume (app-config, storage, gcpsecrets). Names must be
+    # unique across the pod. Empty by default -> byte-identical render.
+    # Applies to the Deployment, Argo Rollout and StatefulSet pod templates;
+    # hooks, cronjobs and posthooks are not affected.
+    extraInitContainers: []
 
   # Argo Rollouts has no StatefulSet controller -- this key exists here
   # only so the values contract stays documented identically across all

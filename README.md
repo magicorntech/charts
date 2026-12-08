@@ -107,7 +107,7 @@ helm upgrade --install --create-namespace \
   $APP_NAME oci://public.ecr.aws/magicorn/charts-deployment \
   -f values-example.yaml \
   -n $APP_NAME-$ENVIRONMENT \
-  --version 2.7.0
+  --version 2.8.0
 ```
 
 #### StatefulSet Chart (Stateful Applications)
@@ -119,7 +119,7 @@ helm upgrade --install --create-namespace \
   $APP_NAME oci://public.ecr.aws/magicorn/charts-statefulset \
   -f values-example.yaml \
   -n $APP_NAME-$ENVIRONMENT \
-  --version 2.7.0
+  --version 2.8.0
 ```
 
 ## Configuration
@@ -250,19 +250,89 @@ global:
 - They are appended **after** the chart-managed volumes (`app-config` from
   `configMap`, `storage` from `pvc`, `gcpsecrets` from `secrets`), so existing
   volume and mount order never changes.
-- Applies to the Deployment and the Argo Rollout pod template (they share one
-  pod template). The statefulset umbrella does **not** support them: setting
-  either key there fails at render time instead of being silently ignored.
+- Applies to the Deployment, the Argo Rollout and (since 2.8.0) the StatefulSet
+  pod template. On the statefulset umbrella `storage` is the
+  volumeClaimTemplate: it is always mountable, but not a valid `extraVolumes`
+  name.
 - Validated at render time, naming the offending key: every volume needs a
   unique `name` that is not `app-config`, `storage` or `gcpsecrets`; every mount
   needs `name` and `mountPath`, and `name` must match an `extraVolumes` entry
   (or a chart-managed volume that is **enabled**, e.g. a second `subPath` of the
   PVC while `pvc.enabled` is true; mounting `storage` with `pvc` off fails).
-- Mounts go to the main container only. Hooks, cronjobs and posthooks are not
-  affected.
+- `extraVolumeMounts` go to the primary container only; other containers declare
+  their own `volumeMounts` (see "Containers"). Hooks, cronjobs and posthooks are
+  not affected.
 - An `emptyDir` `sizeLimit` is enforced by the kubelet, which evicts the pod
   when it is exceeded; keep it above what the app actually writes. Memory-backed
   (`medium: Memory`) volumes count against the container's memory limit.
+
+### Containers (`global.deployment.containers`, `extraInitContainers`)
+
+Off by default (2.8.0+) — with `containers: []` the pod has the single container
+built from `global.deployment.image`, exactly as before. Setting `containers`
+moves the image part into a list, one entry per app container:
+
+```yaml
+global:
+  deployment:
+    image:
+      uri: ""                    # or set this (e.g. CI --set) and leave containers[0].image.uri empty
+      imagePullSecrets:          # pod-level, stays here
+      - name: regcred
+    containers:
+    # [0] = primary: the container the chart wires (service ports, configMap/pvc
+    # mounts, env + k8sSecrets, probes, resources, lifecycle, securityContext —
+    # all still from global.deployment.* / global.security.* / global.service.*).
+    - image:
+        uri: registry.example.com/app:1.2.3
+        pullPolicy: IfNotPresent
+    # [1..] = more containers in the same pod, with their own settings.
+    - name: litestream
+      image:
+        uri: litestream/litestream:0.3.13
+        args: ["replicate", "-config", "/etc/litestream.yml"]
+      resources:
+        requests: { cpu: 50m, memory: 64Mi }
+      volumeMounts:
+      - name: storage            # the chart's PVC (statefulset: volumeClaimTemplate)
+        mountPath: /var/lib/app
+      - name: litestream-config
+        mountPath: /etc/litestream.yml
+        subPath: litestream.yml
+    extraVolumes:
+    - name: litestream-config
+      configMap:
+        name: litestream
+```
+
+- **`containers[0]`** takes `image` (same shape as `global.deployment.image`:
+  `uri`, `pullPolicy`, `command`, `args`), an optional `name` (defaults to the
+  release name) and extra `volumeMounts`. If `containers[0].image.uri` is empty
+  it uses `global.deployment.image.uri`, so a pipeline that deploys with
+  `--set global.deployment.image.uri=$IMAGE` needs no change (`--set` on a list
+  index such as `containers[0]` would replace the whole list, dropping the
+  other containers). Setting both fails. Setting its `env`, `resources`,
+  `readiness` / `liveness` / `startup`, `lifecycle`, `securityContext` or `ports`
+  fails: they stay on `global.deployment.*` / `global.security.securityContext`
+  / `global.service.ports`, because the load-balancer health checks are derived
+  from them. Moving `image` into `containers[0]` alone renders the same objects.
+- **`containers[1..]`** need `name` and `image.uri` and carry their own `env`,
+  `resources`, `readiness` / `liveness` / `startup`, `lifecycle`,
+  `securityContext` (defaults to `global.security.securityContext`) and
+  `volumeMounts`. Any other core/v1 Container field (`workingDir`, `envFrom`,
+  `ports`, ...) is passed through verbatim; Kubernetes-style duplicates of chart
+  keys (`livenessProbe`, `imagePullPolicy`, `command`, `args`, ...) are rejected —
+  use the chart key (`liveness`, `image.pullPolicy`, ...).
+- **Hooks, migrations and cronjobs** run with the primary container's image.
+- **`extraInitContainers`** is a raw core/v1 Container list rendered as the pod's
+  `initContainers`: one-shot init steps, or native sidecars with
+  `restartPolicy: Always` (Kubernetes 1.29+) that start before and stop after the
+  app containers — the right shape for a backup/log shipper that must see the
+  app's last writes on shutdown.
+- Validated at render time, naming the offending key: names unique across the
+  whole pod, every `volumeMounts` entry needs `name` and `mountPath`, and `name`
+  must match an `extraVolumes` entry or a chart-managed volume that is
+  **enabled** (`app-config`, `storage`, `gcpsecrets`).
 
 ### Startup probe (`global.deployment.startup`)
 

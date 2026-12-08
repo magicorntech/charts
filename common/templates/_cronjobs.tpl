@@ -1,4 +1,6 @@
 {{- define "charts-common.cronjobs" -}}
+{{- $pimg := dict -}}
+{{- $_ := include "charts-common.primaryImage" (dict "ctx" . "out" $pimg) -}}
 {{- range $job := .Values.global.cronjobs }}
 {{- if $job.enabled -}}
 {{- with $ }}
@@ -42,8 +44,8 @@ spec:
           {{- end }}
           containers:
           - name: {{ $job.name }}
-            image: "{{ .Values.global.deployment.image.uri }}"
-            imagePullPolicy: {{ .Values.global.deployment.image.pullPolicy | quote }}
+            image: "{{ $pimg.uri }}"
+            imagePullPolicy: {{ $pimg.pullPolicy | quote }}
             env:
               {{- toYaml .Values.global.deployment.env | nindent 12 }}
               {{- with include "charts-common.env.k8sSecrets" . -}}

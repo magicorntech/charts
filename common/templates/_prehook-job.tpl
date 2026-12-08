@@ -11,6 +11,8 @@ a dict:
 */}}
 {{- define "charts-common.prehookJob" -}}
 {{- $root := .root -}}
+{{- $pimg := dict -}}
+{{- $_ := include "charts-common.primaryImage" (dict "ctx" $root "out" $pimg) -}}
 {{- $spec := .spec -}}
 {{- if $spec.enabled }}
 apiVersion: batch/v1
@@ -59,8 +61,8 @@ spec:
       {{- end }}
       containers:
         - name: {{ include "charts-common.name" $root }}
-          image: "{{ $root.Values.global.deployment.image.uri }}"
-          imagePullPolicy: {{ $root.Values.global.deployment.image.pullPolicy | quote }}
+          image: "{{ $pimg.uri }}"
+          imagePullPolicy: {{ $pimg.pullPolicy | quote }}
           {{- if $spec.command }}
           command: {{- toYaml $spec.command | nindent 12 }}
           {{- end }}

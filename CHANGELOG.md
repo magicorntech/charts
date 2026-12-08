@@ -1,5 +1,54 @@
 # Changelog
 
+## [2.8.0]
+
+### Added
+
+- **`global.deployment.containers` — app containers as a list**, for the
+  deployment and statefulset umbrellas (Deployment, Argo Rollout, StatefulSet).
+  Opt-in (`[]` by default): every existing values file renders byte-for-byte as
+  before.
+  - `containers[0]` is the primary container and takes over
+    `global.deployment.image` (same shape: `image.uri`, `pullPolicy`, `command`,
+    `args`; `name` optional, defaults to the release name; extra `volumeMounts`).
+    Its env, probes, resources, lifecycle, securityContext and ports still come
+    from `global.deployment.*` / `global.security.*` / `global.service.*`, since
+    the load-balancer health checks are derived from them. Moving `image` into
+    `containers[0]` alone renders the same objects as before (verified against
+    every CI scenario).
+  - `containers[1..]` are more containers in the same pod, each with its own
+    `name`, `image`, `env`, `resources`, `readiness` / `liveness` / `startup`,
+    `lifecycle`, `securityContext` (falls back to `global.security.securityContext`)
+    and `volumeMounts`. Any other `core/v1` Container field is passed through.
+  - Hooks, migrations and cronjobs run with the primary container's image.
+  - An empty `containers[0].image.uri` falls back to
+    `global.deployment.image.uri`, so pipelines deploying with
+    `--set global.deployment.image.uri=$IMAGE` need no change (`--set` on a list
+    index would replace the whole list). Setting both fails.
+    `image.imagePullSecrets` stays where it is (pod-level).
+- **`global.deployment.extraInitContainers`** — raw `core/v1` init containers:
+  one-shot init steps, or native sidecars with `restartPolicy: Always`
+  (Kubernetes 1.29+), which start before and stop after the app containers, so a
+  log/backup shipper still sees their last writes on shutdown.
+- Render-time validation naming the offending key: `name` / `image.uri`
+  required, names unique across the whole pod, Kubernetes-style duplicates of
+  chart keys (`livenessProbe`, `imagePullPolicy`, `command`, ...) rejected, the
+  primary's chart-owned keys rejected, every `volumeMounts` entry must match an
+  `extraVolumes` entry or an enabled chart-managed volume. See README's new
+  "Containers" section.
+
+### Changed
+
+- **The statefulset umbrella now supports `global.deployment.extraVolumes` /
+  `extraVolumeMounts`** (2.4.0 – 2.7.0 failed the render when either was set).
+  Same validation as the deployment umbrella, except that `storage` (the
+  volumeClaimTemplate) is always present there, so it is always mountable (e.g.
+  by a sidecar) but never a valid `extraVolumes` name. Values files that never set
+  the keys render byte-for-byte as before.
+- Internal: the primary container is rendered by one shared
+  `charts-common.containers` define for the Deployment/Rollout and the
+  StatefulSet (previously two copies).
+
 ## [2.7.0]
 
 ### Added
