@@ -1,0 +1,317 @@
+suite: containers / extraInitContainers (deployment umbrella — optional, opt-in)
+templates:
+  - templates/deployment.yaml
+  - templates/rollout.yaml
+  - templates/migrations.yaml
+  - templates/cronjobs.yaml
+values:
+  - ../../ci/scenarios/deployment/aws-full.yaml
+tests:
+  - it: nothing changes by default (one container from image, no initContainers)
+    template: templates/deployment.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: RELEASE-NAME
+      - notExists:
+          path: spec.template.spec.initContainers
+
+  - it: containers[0] takes over the image; chart wiring stays on the primary
+    template: templates/deployment.yaml
+    set:
+      global.deployment.image.uri: ""
+      global.deployment.containers:
+        - image:
+            uri: registry.example.com/app:2.0.0
+            pullPolicy: Always
+            args: ["serve"]
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: RELEASE-NAME
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example.com/app:2.0.0
+      - equal:
+          path: spec.template.spec.containers[0].imagePullPolicy
+          value: Always
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: ["serve"]
+      - exists:
+          path: spec.template.spec.containers[0].ports
+      - exists:
+          path: spec.template.spec.containers[0].livenessProbe
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: scratch
+            mountPath: /tmp
+
+  - it: a second container gets its own settings, not the chart's
+    template: templates/deployment.yaml
+    set:
+      global.deployment.image.uri: ""
+      global.deployment.containers:
+        - name: app
+          image:
+            uri: registry.example.com/app:2.0.0
+        - name: litestream
+          image:
+            uri: litestream/litestream:0.3.13
+            args: ["replicate"]
+          env:
+            - name: LITESTREAM_REGION
+              value: us-east-2
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+          volumeMounts:
+            - name: storage
+              mountPath: /var/lib/app
+          workingDir: /var/lib/app
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 2
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: app
+      - equal:
+          path: spec.template.spec.containers[1].name
+          value: litestream
+      - equal:
+          path: spec.template.spec.containers[1].image
+          value: litestream/litestream:0.3.13
+      - equal:
+          path: spec.template.spec.containers[1].imagePullPolicy
+          value: IfNotPresent
+      - equal:
+          path: spec.template.spec.containers[1].env[0].name
+          value: LITESTREAM_REGION
+      - equal:
+          path: spec.template.spec.containers[1].volumeMounts
+          value:
+            - name: storage
+              mountPath: /var/lib/app
+      - equal:
+          path: spec.template.spec.containers[1].workingDir
+          value: /var/lib/app
+      - notExists:
+          path: spec.template.spec.containers[1].ports
+      - notExists:
+          path: spec.template.spec.containers[1].livenessProbe
+
+  - it: hooks and cronjobs run with the primary container's image
+    set:
+      global.deployment.image.uri: ""
+      global.deployment.containers:
+        - image:
+            uri: registry.example.com/app:2.0.0
+            pullPolicy: Always
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example.com/app:2.0.0
+        template: templates/migrations.yaml
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].image
+          value: registry.example.com/app:2.0.0
+        template: templates/cronjobs.yaml
+        documentIndex: 0
+
+  - it: the Argo Rollout shares the same containers
+    template: templates/rollout.yaml
+    set:
+      global.deployment.enabled: false
+      global.rollout.enabled: true
+      global.deployment.image.uri: ""
+      global.deployment.containers:
+        - image: { uri: registry.example.com/app:2.0.0 }
+        - name: sidecar
+          image: { uri: busybox:1.36 }
+      global.deployment.extraInitContainers:
+        - name: init
+          image: busybox:1.36
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[1].name
+          value: sidecar
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: init
+
+  - it: extraInitContainers render as initContainers (native sidecar with restartPolicy Always)
+    template: templates/deployment.yaml
+    set:
+      global.deployment.extraInitContainers:
+        - name: wait
+          image: busybox:1.36
+          command: ["sh", "-c", "true"]
+        - name: sidecar
+          image: litestream/litestream:0.3.13
+          restartPolicy: Always
+          volumeMounts:
+            - name: app-config
+              mountPath: /etc/app
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.initContainers
+          count: 2
+      - equal:
+          path: spec.template.spec.initContainers[1].restartPolicy
+          value: Always
+
+  - it: image.uri and containers[0].image.uri together fail
+    template: templates/deployment.yaml
+    set:
+      global.deployment.containers:
+        - image: { uri: registry.example.com/app:2.0.0 }
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.deployment.image.uri and global.deployment.containers\\[0\\].image.uri are both set"
+
+  - it: an empty containers[0].image.uri uses global.deployment.image.uri (CI --set keeps working)
+    template: templates/deployment.yaml
+    set:
+      global.deployment.image.uri: registry.example.com/app:ci-123
+      global.deployment.containers:
+        - image: { pullPolicy: Always }
+        - name: sidecar
+          image: { uri: busybox:1.36 }
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example.com/app:ci-123
+      - equal:
+          path: spec.template.spec.containers[0].imagePullPolicy
+          value: Always
+      - equal:
+          path: spec.template.spec.containers[1].name
+          value: sidecar
+
+  - it: a container without image.uri fails
+    template: templates/deployment.yaml
+    set:
+      global.deployment.image.uri: ""
+      global.deployment.containers:
+        - image: { pullPolicy: Always }
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.deployment.containers\\[0\\].image.uri is required"
+
+  - it: a non-primary container without a name fails
+    template: templates/deployment.yaml
+    set:
+      global.deployment.image.uri: ""
+      global.deployment.containers:
+        - image: { uri: registry.example.com/app:2.0.0 }
+        - image: { uri: busybox:1.36 }
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.deployment.containers\\[1\\].name is required"
+
+  - it: the primary container cannot carry its own probes (they stay on global.deployment)
+    template: templates/deployment.yaml
+    set:
+      global.deployment.image.uri: ""
+      global.deployment.containers:
+        - image: { uri: registry.example.com/app:2.0.0 }
+          liveness: { httpGet: { path: /x, port: 80 } }
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.deployment.containers\\[0\\].liveness cannot be set: the primary container takes it from global.deployment.liveness"
+
+  - it: the primary container cannot declare ports (they come from global.service.ports)
+    template: templates/deployment.yaml
+    set:
+      global.deployment.image.uri: ""
+      global.deployment.containers:
+        - image: { uri: registry.example.com/app:2.0.0 }
+          ports: [{ containerPort: 8080 }]
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.deployment.containers\\[0\\].ports cannot be set"
+
+  - it: Kubernetes-style duplicates of chart keys are rejected
+    template: templates/deployment.yaml
+    set:
+      global.deployment.image.uri: ""
+      global.deployment.containers:
+        - image: { uri: registry.example.com/app:2.0.0 }
+        - name: sidecar
+          image: { uri: busybox:1.36 }
+          livenessProbe: { exec: { command: ["true"] } }
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.deployment.containers\\[1\\].livenessProbe is not a containers\\[\\] key: use liveness"
+
+  - it: names must be unique across containers and init containers
+    template: templates/deployment.yaml
+    set:
+      global.deployment.image.uri: ""
+      global.deployment.containers:
+        - image: { uri: registry.example.com/app:2.0.0 }
+        - name: helper
+          image: { uri: busybox:1.36 }
+      global.deployment.extraInitContainers:
+        - name: helper
+          image: busybox:1.36
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.deployment.extraInitContainers\\[0\\].name \"helper\" is already used"
+
+  - it: reusing the primary name fails
+    template: templates/deployment.yaml
+    set:
+      global.deployment.image.uri: ""
+      global.deployment.containers:
+        - image: { uri: registry.example.com/app:2.0.0 }
+        - name: RELEASE-NAME
+          image: { uri: busybox:1.36 }
+    asserts:
+      - failedTemplate:
+          errorPattern: "is already used by another container in the pod \\(the primary container is \"RELEASE-NAME\"\\)"
+
+  - it: a mount of an unknown volume fails
+    template: templates/deployment.yaml
+    set:
+      global.deployment.image.uri: ""
+      global.deployment.containers:
+        - image: { uri: registry.example.com/app:2.0.0 }
+        - name: sidecar
+          image: { uri: busybox:1.36 }
+          volumeMounts:
+            - name: nope
+              mountPath: /nope
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.deployment.containers\\[1\\].volumeMounts\\[0\\].name \"nope\" does not match"
+
+  - it: a mount of a chart-managed volume that is not enabled fails
+    template: templates/deployment.yaml
+    set:
+      global.pvc.enabled: false
+      global.deployment.extraInitContainers:
+        - name: init
+          image: busybox:1.36
+          volumeMounts:
+            - name: storage
+              mountPath: /data
+    asserts:
+      - failedTemplate:
+          errorPattern: "refers to a chart-managed volume that is not enabled \\(set global.pvc.enabled"
+
+  - it: an init container without an image fails
+    template: templates/deployment.yaml
+    set:
+      global.deployment.extraInitContainers:
+        - name: init
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.deployment.extraInitContainers\\[0\\].image is required"

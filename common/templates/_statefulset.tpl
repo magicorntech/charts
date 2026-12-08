@@ -1,6 +1,6 @@
 {{- define "charts-common.statefulset" -}}
 {{- include "charts-common.rolloutUnsupported" . }}
-{{- include "charts-common.extraVolumesUnsupported" . }}
+{{- include "charts-common.validatePodExtras" (dict "ctx" . "statefulset" true) }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -44,7 +44,7 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml .Values.global.security.podSecurityContext | nindent 8 }}
-      {{- if or .Values.global.configMap.enabled (include "charts-common.gcpSecretsEnabled" .) }}
+      {{- if or .Values.global.configMap.enabled (include "charts-common.gcpSecretsEnabled" .) .Values.global.deployment.extraVolumes }}
       volumes:
         {{- with include "charts-common.volumes.appConfig" . -}}
         {{ . | nindent 8 }}
@@ -52,67 +52,17 @@ spec:
         {{- with include "charts-common.volumes.gcpSecrets" . -}}
         {{ . | nindent 8 }}
         {{- end }}
+        {{- with .Values.global.deployment.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      {{- with .Values.global.deployment.extraInitContainers }}
+      initContainers:
+        {{- toYaml . | nindent 8 }}
       {{- end }}
 
       containers:
-        - name: {{ include "charts-common.name" . }}
-          image: "{{ .Values.global.deployment.image.uri }}"
-          imagePullPolicy: {{ .Values.global.deployment.image.pullPolicy | quote }}
-          {{- if .Values.global.deployment.image.command }}
-          command: {{- toYaml .Values.global.deployment.image.command | nindent 12 }}
-          {{- end }}
-          {{- if .Values.global.deployment.image.args }}
-          args: {{- toYaml .Values.global.deployment.image.args | nindent 12 }}
-          {{- end }}
-          {{- if .Values.global.service.enabled }}
-          ports:
-            {{- range $key, $val := .Values.global.service.ports }}
-            - name: {{ $key }}
-              containerPort: {{ $val.inner }}
-              protocol: TCP
-            {{- end }}
-          {{- end }}
-          volumeMounts:
-            # StatefulSet specific: volumeMounts for persistent storage
-            # Each pod will get its own PVC based on volumeClaimTemplates
-            - name: storage
-              mountPath: {{ .Values.global.pvc.mountPath | quote }}
-              subPath: {{ .Values.global.pvc.subPath | quote }}
-              readOnly: false
-            {{- with include "charts-common.volumeMounts.appConfig" . -}}
-            {{ . | nindent 12 }}
-            {{- end }}
-            {{- with include "charts-common.volumeMounts.gcpSecrets" . -}}
-            {{ . | nindent 12 }}
-            {{- end }}
-
-          {{- if .Values.global.deployment.readiness }}
-          readinessProbe:
-            {{- toYaml .Values.global.deployment.readiness | nindent 12 }}
-          {{- end }}
-          {{- if .Values.global.deployment.liveness }}
-          livenessProbe:
-            {{- toYaml .Values.global.deployment.liveness | nindent 12 }}
-          {{- end }}
-          {{- if .Values.global.deployment.startup }}
-          startupProbe:
-            {{- toYaml .Values.global.deployment.startup | nindent 12 }}
-          {{- end }}
-          env:
-            {{- toYaml .Values.global.deployment.env | nindent 12 }}
-            {{- with include "charts-common.env.k8sSecrets" . -}}
-            {{ . | nindent 12 }}
-            {{- end }}
-          resources:
-            {{- toYaml .Values.global.deployment.resources | nindent 12 }}
-          {{- if .Values.global.deployment.lifecycle }}
-          lifecycle:
-            {{- toYaml .Values.global.deployment.lifecycle | nindent 12 }}
-          {{- end }}
-          securityContext:
-            {{- toYaml .Values.global.security.securityContext | nindent 12 }}
-          terminationMessagePath: /dev/termination-log
-          terminationMessagePolicy: File
+        {{- include "charts-common.containers" (dict "ctx" . "statefulset" true) | nindent 8 }}
       {{- include "charts-common.podSpecTail" . | nindent 6 }}
 
   # StatefulSet specific: volumeClaimTemplates for persistent storage

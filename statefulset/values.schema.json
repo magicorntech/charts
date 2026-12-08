@@ -22,6 +22,75 @@
                 "uri": { "type": "string" },
                 "pullPolicy": { "type": "string" }
               }
+            },
+            "containers": {
+              "type": "array",
+              "description": "App containers as a list (opt-in; empty = the single container from global.deployment.image). containers[0] is the primary container (image, optional name, volumeMounts; env/probes/resources/lifecycle/securityContext/ports stay on global.deployment.* / global.security / global.service); containers[1..] carry their own. image is the same shape as global.deployment.image and image.uri is required; mutually exclusive with global.deployment.image.uri. Other core/v1 Container fields pass through (enforced at render time).",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "image": {
+                    "type": "object",
+                    "properties": {
+                      "uri": { "type": "string" },
+                      "pullPolicy": { "type": "string" }
+                    }
+                  },
+                  "volumeMounts": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": { "type": "string" },
+                        "mountPath": { "type": "string" }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "extraVolumes": {
+              "type": "array",
+              "description": "Extra core/v1 Volume entries appended to the pod's volumes (e.g. a ConfigMap for a sidecar, emptyDir with sizeLimit). Each entry needs a unique name that is not app-config, storage or gcpsecrets (enforced at render time).",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" }
+                }
+              }
+            },
+            "extraVolumeMounts": {
+              "type": "array",
+              "description": "Extra core/v1 VolumeMount entries added to the main container. Each entry needs name and mountPath; name must match an extraVolumes entry or a chart-managed volume (storage, the volumeClaimTemplate, is always mountable; enforced at render time).",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "mountPath": { "type": "string" }
+                }
+              }
+            },
+            "extraInitContainers": {
+              "type": "array",
+              "description": "Raw core/v1 Container entries rendered as the pod's initContainers (one-shot init steps, or native sidecars with restartPolicy: Always on Kubernetes 1.29+). Each needs a name unique across the pod and an image; volumeMounts must reference an extraVolumes entry or an enabled chart-managed volume (enforced at render time).",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "image": { "type": "string" },
+                  "volumeMounts": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": { "type": "string" },
+                        "mountPath": { "type": "string" }
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         },

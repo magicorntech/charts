@@ -1,0 +1,90 @@
+suite: containers / extraInitContainers (statefulset umbrella — optional, opt-in)
+templates:
+  - templates/statefulset.yaml
+values:
+  - ../../ci/scenarios/statefulset/aws-full.yaml
+tests:
+  - it: nothing changes by default (one container, no initContainers)
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+      - notExists:
+          path: spec.template.spec.initContainers
+
+  - it: a litestream-style sidecar shares the volumeClaimTemplate and its own ConfigMap
+    set:
+      global.deployment.image.uri: ""
+      global.deployment.extraVolumes:
+        - name: litestream-config
+          configMap:
+            name: litestream
+      global.deployment.containers:
+        - image: { uri: registry.example.com/app:2.0.0 }
+        - name: litestream
+          image:
+            uri: litestream/litestream:0.3.13
+            args: ["replicate", "-config", "/etc/litestream.yml"]
+          volumeMounts:
+            - name: storage
+              mountPath: /var/lib/app
+            - name: litestream-config
+              mountPath: /etc/litestream.yml
+              subPath: litestream.yml
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 2
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: RELEASE-NAME
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[0].name
+          value: storage
+      - equal:
+          path: spec.template.spec.containers[1].name
+          value: litestream
+      - contains:
+          path: spec.template.spec.containers[1].volumeMounts
+          content:
+            name: storage
+            mountPath: /var/lib/app
+
+  - it: native sidecar via extraInitContainers with restartPolicy Always
+    set:
+      global.deployment.extraInitContainers:
+        - name: litestream
+          image: litestream/litestream:0.3.13
+          restartPolicy: Always
+          volumeMounts:
+            - name: storage
+              mountPath: /var/lib/app
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].restartPolicy
+          value: Always
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+
+  - it: image.uri and containers together fail
+    set:
+      global.deployment.containers:
+        - image: { uri: registry.example.com/app:2.0.0 }
+    asserts:
+      - failedTemplate:
+          errorPattern: "are both set"
+
+  - it: a sidecar mount of an unknown volume fails
+    set:
+      global.deployment.image.uri: ""
+      global.deployment.containers:
+        - image: { uri: registry.example.com/app:2.0.0 }
+        - name: sidecar
+          image: { uri: busybox:1.36 }
+          volumeMounts:
+            - name: nope
+              mountPath: /nope
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.deployment.containers\\[1\\].volumeMounts\\[0\\].name \"nope\" does not match"

@@ -99,32 +99,41 @@ charts-common.volumeMounts.gcpSecrets above.
 {{- end -}}
 
 {{/*
-Validates global.deployment.extraVolumes / extraVolumeMounts (the opt-in,
-raw pod-volume escape hatch for the Deployment/Rollout pod template: emptyDir,
-projected, hostPath, any other core/v1 Volume the chart has no dedicated key
-for). Fails at render time with the offending key named, instead of letting a
-typo surface as an API-server rejection after the rollout has started:
-  - every volume needs a `name`, and names must be unique;
-  - a volume may not reuse a chart-managed name (app-config, storage,
-    gcpsecrets) — those are built from configMap/pvc/secrets and a duplicate
-    name would make the pod invalid;
-  - every mount needs `name` + `mountPath`, and `name` must refer to an extra
-    volume or to a chart-managed volume that is actually ENABLED (a mount of
-    `storage` while `pvc` is off would render a mount for a volume the pod does
-    not have, and the API server would reject the whole rollout).
-Both keys default to [] (or are absent in older values files), in which case
+Validates the pod-spec keys under global.deployment that the chart passes
+through: extraVolumes / extraVolumeMounts (pod volumes the chart has no
+dedicated key for), containers (the app containers as a list; see
+_containers.tpl) and extraInitContainers (raw core/v1 init containers,
+including native sidecars via `restartPolicy: Always`). Fails at render time
+with the offending key named, instead of letting a typo surface as an
+API-server rejection after the rollout has started:
+  - every volume needs a unique `name` that is not a chart-managed name
+    (app-config, storage, gcpsecrets);
+  - every mount (primary, other containers, init containers) needs `name` +
+    `mountPath`, and `name` must refer to an extra volume or to a chart-managed
+    volume that is actually ENABLED. On the statefulset chart `storage` is
+    always present (volumeClaimTemplates), so it is always mountable there;
+  - containers[i] needs image.uri (containers[0] may leave it empty and use
+    global.deployment.image.uri; setting both fails); containers[1..] need a name; the primary
+    may not set the keys the chart wires from global.* (env, probes,
+    resources, lifecycle, securityContext, ports); Kubernetes-style
+    duplicates of chart keys are rejected; container names are unique across
+    the whole pod (main + other + init containers).
+All keys default to [] (or are absent in older values files), in which case
 this renders nothing and the pod template is byte-identical to before.
-Takes the plain root context.
+Takes a dict: "ctx" (the plain root context) and "statefulset" (bool).
 */}}
-{{- define "charts-common.validateExtraVolumes" -}}
+{{- define "charts-common.validatePodExtras" -}}
+{{- $ctx := .ctx -}}
+{{- $d := $ctx.Values.global.deployment -}}
 {{- $reserved := list "app-config" "storage" "gcpsecrets" -}}
 {{- /* The subset of the reserved volumes this release actually renders. */ -}}
 {{- $managed := list -}}
-{{- if .Values.global.configMap.enabled -}}{{- $managed = append $managed "app-config" -}}{{- end -}}
-{{- if .Values.global.pvc.enabled -}}{{- $managed = append $managed "storage" -}}{{- end -}}
-{{- if include "charts-common.gcpSecretsEnabled" . -}}{{- $managed = append $managed "gcpsecrets" -}}{{- end -}}
+{{- if $ctx.Values.global.configMap.enabled -}}{{- $managed = append $managed "app-config" -}}{{- end -}}
+{{- if or .statefulset $ctx.Values.global.pvc.enabled -}}{{- $managed = append $managed "storage" -}}{{- end -}}
+{{- if include "charts-common.gcpSecretsEnabled" $ctx -}}{{- $managed = append $managed "gcpsecrets" -}}{{- end -}}
+{{- $needs := dict "app-config" "global.configMap.enabled" "storage" "global.pvc.enabled" "gcpsecrets" "global.secrets.enabled (destination: gcp)" -}}
 {{- $names := list -}}
-{{- range $i, $v := (default (list) .Values.global.deployment.extraVolumes) -}}
+{{- range $i, $v := (default (list) $d.extraVolumes) -}}
 {{- if not $v.name -}}
 {{- fail (printf "global.deployment.extraVolumes[%d].name is required" $i) -}}
 {{- end -}}
@@ -136,7 +145,7 @@ Takes the plain root context.
 {{- end -}}
 {{- $names = append $names $v.name -}}
 {{- end -}}
-{{- range $i, $m := (default (list) .Values.global.deployment.extraVolumeMounts) -}}
+{{- range $i, $m := (default (list) $d.extraVolumeMounts) -}}
 {{- if not $m.name -}}
 {{- fail (printf "global.deployment.extraVolumeMounts[%d].name is required" $i) -}}
 {{- end -}}
@@ -145,23 +154,101 @@ Takes the plain root context.
 {{- end -}}
 {{- if not (or (has $m.name $names) (has $m.name $managed)) -}}
 {{- if has $m.name $reserved -}}
-{{- $needs := dict "app-config" "global.configMap.enabled" "storage" "global.pvc.enabled" "gcpsecrets" "global.secrets.enabled (destination: gcp)" -}}
 {{- fail (printf "global.deployment.extraVolumeMounts[%d].name %q refers to a chart-managed volume that is not enabled (set %s, or mount an extraVolumes entry instead)" $i $m.name (get $needs $m.name)) -}}
 {{- end -}}
 {{- fail (printf "global.deployment.extraVolumeMounts[%d].name %q does not match any global.deployment.extraVolumes entry" $i $m.name) -}}
 {{- end -}}
 {{- end -}}
+{{- $cs := default (list) $d.containers -}}
+{{- $globalUri := "" -}}
+{{- if $d.image -}}{{- $globalUri = $d.image.uri -}}{{- end -}}
+{{- if and $cs $globalUri (kindIs "map" (index $cs 0).image) (index $cs 0).image.uri -}}
+{{- fail "global.deployment.image.uri and global.deployment.containers[0].image.uri are both set: keep one (an empty containers[0].image.uri uses global.deployment.image.uri, e.g. from a CI --set)" -}}
+{{- end -}}
+{{- $primary := include "charts-common.name" $ctx -}}
+{{- if $cs -}}{{- with (index $cs 0).name -}}{{- $primary = . -}}{{- end -}}{{- end -}}
+{{- $containers := list $primary -}}
+{{- $native := dict "imagePullPolicy" "image.pullPolicy" "command" "image.command" "args" "image.args" "readinessProbe" "readiness" "livenessProbe" "liveness" "startupProbe" "startup" -}}
+{{- $fromGlobal := dict "env" "global.deployment.env" "resources" "global.deployment.resources" "readiness" "global.deployment.readiness" "liveness" "global.deployment.liveness" "startup" "global.deployment.startup" "lifecycle" "global.deployment.lifecycle" "securityContext" "global.security.securityContext" "ports" "global.service.ports" -}}
+{{- range $i, $c := $cs -}}
+{{- if not (kindIs "map" $c) -}}
+{{- fail (printf "global.deployment.containers[%d] must be a map" $i) -}}
+{{- end -}}
+{{- if and $i (not $c.name) -}}
+{{- fail (printf "global.deployment.containers[%d].name is required (only containers[0] defaults to the release name)" $i) -}}
+{{- end -}}
+{{- if and $c.image (not (kindIs "map" $c.image)) -}}
+{{- fail (printf "global.deployment.containers[%d].image must be a map (uri, pullPolicy, command, args — same shape as global.deployment.image)" $i) -}}
+{{- end -}}
+{{- $cUri := "" -}}
+{{- if kindIs "map" $c.image -}}{{- $cUri = $c.image.uri -}}{{- end -}}
+{{- if not (or $cUri (and (eq $i 0) $globalUri)) -}}
+{{- fail (printf "global.deployment.containers[%d].image.uri is required%s" $i (ternary " (or set global.deployment.image.uri, which containers[0] falls back to)" "" (eq $i 0))) -}}
+{{- end -}}
+{{- range $k := keys $native | sortAlpha -}}
+{{- if hasKey $c $k -}}
+{{- fail (printf "global.deployment.containers[%d].%s is not a containers[] key: use %s" $i $k (get $native $k)) -}}
+{{- end -}}
+{{- end -}}
+{{- if eq $i 0 -}}
+{{- range $k := keys $fromGlobal | sortAlpha -}}
+{{- if hasKey $c $k -}}
+{{- fail (printf "global.deployment.containers[0].%s cannot be set: the primary container takes it from %s (the load-balancer health checks and service wiring are derived from those keys)" $k (get $fromGlobal $k)) -}}
+{{- end -}}
+{{- end -}}
+{{- else -}}
+{{- if has $c.name $containers -}}
+{{- fail (printf "global.deployment.containers[%d].name %q is already used by another container in the pod (the primary container is %q)" $i $c.name $primary) -}}
+{{- end -}}
+{{- $containers = append $containers $c.name -}}
+{{- end -}}
+{{- range $j, $m := (default (list) $c.volumeMounts) -}}
+{{- if not $m.name -}}
+{{- fail (printf "global.deployment.containers[%d].volumeMounts[%d].name is required" $i $j) -}}
+{{- end -}}
+{{- if not $m.mountPath -}}
+{{- fail (printf "global.deployment.containers[%d].volumeMounts[%d].mountPath is required" $i $j) -}}
+{{- end -}}
+{{- if not (or (has $m.name $names) (has $m.name $managed)) -}}
+{{- if has $m.name $reserved -}}
+{{- fail (printf "global.deployment.containers[%d].volumeMounts[%d].name %q refers to a chart-managed volume that is not enabled (set %s, or mount an extraVolumes entry instead)" $i $j $m.name (get $needs $m.name)) -}}
+{{- end -}}
+{{- fail (printf "global.deployment.containers[%d].volumeMounts[%d].name %q does not match any global.deployment.extraVolumes entry or chart-managed volume" $i $j $m.name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range $i, $c := (default (list) $d.extraInitContainers) -}}
+{{- if not $c.name -}}
+{{- fail (printf "global.deployment.extraInitContainers[%d].name is required" $i) -}}
+{{- end -}}
+{{- if not $c.image -}}
+{{- fail (printf "global.deployment.extraInitContainers[%d].image is required" $i) -}}
+{{- end -}}
+{{- if has $c.name $containers -}}
+{{- fail (printf "global.deployment.extraInitContainers[%d].name %q is already used by another container in the pod (the primary container is %q)" $i $c.name $primary) -}}
+{{- end -}}
+{{- $containers = append $containers $c.name -}}
+{{- range $j, $m := (default (list) $c.volumeMounts) -}}
+{{- if not $m.name -}}
+{{- fail (printf "global.deployment.extraInitContainers[%d].volumeMounts[%d].name is required" $i $j) -}}
+{{- end -}}
+{{- if not $m.mountPath -}}
+{{- fail (printf "global.deployment.extraInitContainers[%d].volumeMounts[%d].mountPath is required" $i $j) -}}
+{{- end -}}
+{{- if not (or (has $m.name $names) (has $m.name $managed)) -}}
+{{- if has $m.name $reserved -}}
+{{- fail (printf "global.deployment.extraInitContainers[%d].volumeMounts[%d].name %q refers to a chart-managed volume that is not enabled (set %s, or mount an extraVolumes entry instead)" $i $j $m.name (get $needs $m.name)) -}}
+{{- end -}}
+{{- fail (printf "global.deployment.extraInitContainers[%d].volumeMounts[%d].name %q does not match any global.deployment.extraVolumes entry or chart-managed volume" $i $j $m.name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{/*
-The statefulset umbrella does not support extraVolumes / extraVolumeMounts (its
-pod template has a mandatory PVC via volumeClaimTemplates and its own volume
-layout). Rather than silently ignoring the keys -- which looks exactly like a
-working config that did nothing -- fail at render time, same precedent as
-charts-common.rolloutUnsupported. Takes the plain root context.
+Backwards-compatible entry point for the Deployment/Rollout pod template.
+Takes the plain root context.
 */}}
-{{- define "charts-common.extraVolumesUnsupported" -}}
-{{- if or .Values.global.deployment.extraVolumes .Values.global.deployment.extraVolumeMounts -}}
-{{- fail "global.deployment.extraVolumes / extraVolumeMounts are not supported by the statefulset chart (its pod template has a mandatory PVC and its own volume layout); remove them, or use the deployment chart" -}}
-{{- end -}}
+{{- define "charts-common.validateExtraVolumes" -}}
+{{- include "charts-common.validatePodExtras" (dict "ctx" . "statefulset" false) -}}
 {{- end -}}

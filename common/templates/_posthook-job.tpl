@@ -23,6 +23,8 @@ Call via the range wrapper `charts-common.posthooks` below; do not call
 */}}
 {{- define "charts-common.posthookJob" -}}
 {{- $root := .root -}}
+{{- $pimg := dict -}}
+{{- $_ := include "charts-common.primaryImage" (dict "ctx" $root "out" $pimg) -}}
 {{- $job := .job -}}
 {{- if $job.enabled }}
 apiVersion: batch/v1
@@ -74,8 +76,8 @@ spec:
       {{- end }}
       containers:
         - name: {{ include "charts-common.name" $root }}
-          image: "{{ $root.Values.global.deployment.image.uri }}"
-          imagePullPolicy: {{ $root.Values.global.deployment.image.pullPolicy | quote }}
+          image: "{{ $pimg.uri }}"
+          imagePullPolicy: {{ $pimg.pullPolicy | quote }}
           {{- if $job.command }}
           command: {{- toYaml $job.command | nindent 12 }}
           {{- end }}

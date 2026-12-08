@@ -3,11 +3,27 @@ global:
   destination: datacenter
 
   deployment:
+    # 2.8.0: the app image lives in containers[0] (image.uri left empty);
+    # imagePullSecrets stays here, it is pod-level.
     image:
-      uri: registry.example.com/app:1.0.0
-      pullPolicy: IfNotPresent
+      uri: ""
       imagePullSecrets:
       - name: regcred
+    containers:
+    - image:
+        uri: registry.example.com/app:1.0.0
+        pullPolicy: IfNotPresent
+    - name: classic-sidecar
+      image:
+        uri: registry.example.com/sidecar:1.0.0
+        args: ["run"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+      volumeMounts:
+      - name: sidecar-config
+        mountPath: /etc/sidecar
     env:
     - name: foo
       value: bar
@@ -38,6 +54,19 @@ global:
       timeoutSeconds: 5
     podAnnotations:
       cluster-autoscaler.kubernetes.io/safe-to-evict: 'true'
+    # 2.8.0: a native sidecar (init container with restartPolicy: Always) and
+    # an extra ConfigMap volume the classic sidecar above mounts.
+    extraVolumes:
+    - name: sidecar-config
+      configMap:
+        name: sidecar-config
+    extraInitContainers:
+    - name: native-sidecar
+      image: registry.example.com/sidecar:1.0.0
+      restartPolicy: Always
+      volumeMounts:
+      - name: storage
+        mountPath: /data
     strategy:
       type: RollingUpdate
       rollingUpdate:

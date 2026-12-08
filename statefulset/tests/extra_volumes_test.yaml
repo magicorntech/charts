@@ -1,0 +1,106 @@
+suite: extraVolumes / extraVolumeMounts (statefulset umbrella — optional, opt-in)
+# Supported since 2.8.0 (2.4.0 – 2.7.0 rejected them). `storage` is the
+# volumeClaimTemplate here, so it is always mountable but never a valid
+# extraVolumes name.
+templates:
+  - templates/statefulset.yaml
+values:
+  - ../../ci/scenarios/statefulset/aws-full.yaml
+tests:
+  - it: empty lists (the default) render nothing extra
+    set:
+      global.deployment.extraVolumes: []
+      global.deployment.extraVolumeMounts: []
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - lengthEqual:
+          path: spec.template.spec.containers[0].volumeMounts
+          count: 2
+
+  - it: extraVolumes are appended after the chart-managed volumes
+    set:
+      global.deployment.extraVolumes:
+        - name: scratch
+          emptyDir:
+            sizeLimit: 512Mi
+        - name: sidecar-config
+          configMap:
+            name: litestream
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[0].name
+          value: app-config
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: scratch
+            emptyDir:
+              sizeLimit: 512Mi
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: sidecar-config
+            configMap:
+              name: litestream
+
+  - it: extraVolumeMounts are appended to the main container after storage
+    set:
+      global.deployment.extraVolumes:
+        - name: scratch
+          emptyDir: {}
+      global.deployment.extraVolumeMounts:
+        - name: scratch
+          mountPath: /tmp
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[0].name
+          value: storage
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: scratch
+            mountPath: /tmp
+
+  - it: extras alone render the volumes block when configMap is off
+    set:
+      global.configMap.enabled: false
+      global.deployment.extraVolumes:
+        - name: scratch
+          emptyDir: {}
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 1
+
+  - it: storage (the volumeClaimTemplate) can be mounted a second time
+    set:
+      global.deployment.extraVolumeMounts:
+        - name: storage
+          mountPath: /backup
+          subPath: backup
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: storage
+            mountPath: /backup
+            subPath: backup
+
+  - it: an extra volume may not be called storage
+    set:
+      global.deployment.extraVolumes:
+        - name: storage
+          emptyDir: {}
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.deployment.extraVolumes\\[0\\].name \"storage\" collides with a chart-managed volume name"
+
+  - it: a mount of an unknown volume fails
+    set:
+      global.deployment.extraVolumeMounts:
+        - name: nope
+          mountPath: /nope
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.deployment.extraVolumeMounts\\[0\\].name \"nope\" does not match"
