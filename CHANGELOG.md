@@ -1,5 +1,24 @@
 # Changelog
 
+## [2.7.1]
+
+### Fixed
+
+- **`global.pvc` claims were deleted on upgrade.** The PVC was a
+  `pre-install,pre-upgrade` hook without a `hook-delete-policy`, so Helm's
+  default `before-hook-creation` deleted it on every upgrade. While pods still
+  mounted it, the claim stayed `Terminating` and the hook failed with
+  `object is being deleted ... already exists`; once the pods moved the claim
+  was gone and new pods stayed `Pending`. The PVC is now an ordinary release
+  resource with `helm.sh/resource-policy: keep`.
+  - A claim with the same name that the release does not own (left by the old
+    hook, or created by hand) is detected with `lookup` and not rendered, so
+    existing releases upgrade with no manual step and the claim is never
+    touched. See README, "PVC (`global.pvc`) since 2.7.1", for adopting it.
+  - Behaviour change: PVC spec fields other than the size request are
+    immutable, so changing `accessModes`/`storageClass` now fails the upgrade
+    instead of recreating the claim.
+
 ## [2.7.0]
 
 ### Added
