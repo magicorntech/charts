@@ -12,8 +12,10 @@ tests:
           path: metadata.name
           value: RELEASE-NAME-pvc
       - equal:
-          path: metadata.annotations["helm.sh/hook-weight"]
-          value: "-200"
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+      - notExists:
+          path: metadata.annotations["helm.sh/hook"]
       - equal:
           path: spec.accessModes
           value: ["ReadWriteMany"]
@@ -37,3 +39,54 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: "pvc.size is required"
+
+  # Regression for the 2.7.0 hook bug: a claim that already exists but is not
+  # owned by the release (left by the old pre-upgrade hook, or made by hand)
+  # must not be rendered, or Helm would fail importing it.
+  - it: existing claim not owned by the release renders nothing
+    release:
+      namespace: ci
+    kubernetesProvider:
+      scheme:
+        "v1/PersistentVolumeClaim":
+          gvr:
+            version: "v1"
+            resource: "persistentvolumeclaims"
+          namespaced: true
+      objects:
+        - kind: PersistentVolumeClaim
+          apiVersion: v1
+          metadata:
+            name: RELEASE-NAME-pvc
+            namespace: ci
+            annotations:
+              helm.sh/hook: pre-install,pre-upgrade
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: existing claim owned by the release keeps rendering
+    release:
+      namespace: ci
+    kubernetesProvider:
+      scheme:
+        "v1/PersistentVolumeClaim":
+          gvr:
+            version: "v1"
+            resource: "persistentvolumeclaims"
+          namespaced: true
+      objects:
+        - kind: PersistentVolumeClaim
+          apiVersion: v1
+          metadata:
+            name: RELEASE-NAME-pvc
+            namespace: ci
+            annotations:
+              meta.helm.sh/release-name: RELEASE-NAME
+              meta.helm.sh/release-namespace: ci
+    asserts:
+      - isKind:
+          of: PersistentVolumeClaim
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep

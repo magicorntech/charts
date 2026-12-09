@@ -107,7 +107,7 @@ helm upgrade --install --create-namespace \
   $APP_NAME oci://public.ecr.aws/magicorn/charts-deployment \
   -f values-example.yaml \
   -n $APP_NAME-$ENVIRONMENT \
-  --version 2.7.0
+  --version 2.7.1
 ```
 
 #### StatefulSet Chart (Stateful Applications)
@@ -119,7 +119,7 @@ helm upgrade --install --create-namespace \
   $APP_NAME oci://public.ecr.aws/magicorn/charts-statefulset \
   -f values-example.yaml \
   -n $APP_NAME-$ENVIRONMENT \
-  --version 2.7.0
+  --version 2.7.1
 ```
 
 ## Configuration
@@ -489,7 +489,7 @@ These charts are maintained and distributed through our [AWS ECR Public Gallery]
 
 #### Objects left behind by `helm uninstall`
 
-The ServiceAccount, Role/ClusterRole, RoleBinding, PVC, SecurityGroupPolicy,
+The ServiceAccount, Role/ClusterRole, RoleBinding, SecurityGroupPolicy,
 and SecretProviderClass objects are all rendered as Helm hooks
 (`pre-install,pre-upgrade`), not as ordinary tracked release resources.
 This is a known, currently-unfixed limitation, not a bug you're hitting by
@@ -511,6 +511,27 @@ kubectl annotate --overwrite <kind> <name> -n <namespace> \
 kubectl label --overwrite <kind> <name> -n <namespace> \
   app.kubernetes.io/managed-by=Helm
 ```
+
+#### PVC (`global.pvc`) since 2.7.1
+
+The PVC is no longer a hook: it is an ordinary release resource with
+`helm.sh/resource-policy: keep`, so `helm uninstall` or `pvc.enabled: false`
+never deletes it. Up to 2.7.0 it was a `pre-install,pre-upgrade` hook whose
+default `before-hook-creation` policy deleted and recreated the claim on every
+upgrade; with pods still mounting it the claim got stuck `Terminating`, the
+upgrade failed, and the claim vanished the next time its pods moved (new pods
+then stay `Pending` on a missing PVC).
+
+Upgrading an existing release needs no manual step: a claim with the same name
+that is not owned by the release (left by the old hook, or created by hand) is
+detected with `lookup` and left alone, so Helm neither deletes it nor fails to
+import it, and the pod keeps mounting it by name. To hand it over to Helm, run
+the `kubectl annotate` / `kubectl label` adoption commands above for
+`persistentvolumeclaim <release>-pvc`, then upgrade. `helm template` and
+client-side dry-runs cannot `lookup`, so they always show the claim. PVC spec
+fields other than the size request are immutable, so changing `accessModes` or
+`storageClass` on an existing claim now fails the upgrade instead of silently
+recreating the claim.
 
 ### Getting Help
 
