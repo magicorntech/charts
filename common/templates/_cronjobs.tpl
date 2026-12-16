@@ -12,10 +12,20 @@ metadata:
 spec:
   schedule: {{ $job.schedule | quote }}
   concurrencyPolicy: {{ $job.concurrencyPolicy }}
+  {{- /* hasKey, not with: 0 is a meaningful value for these fields (e.g. backoffLimit: 0 = no retries) */}}
+  {{- if hasKey $job "startingDeadlineSeconds" }}
+  startingDeadlineSeconds: {{ $job.startingDeadlineSeconds }}
+  {{- end }}
   failedJobsHistoryLimit: {{ $job.failedJobsHistoryLimit }}
   successfulJobsHistoryLimit: {{ $job.successfulJobsHistoryLimit }}
   jobTemplate:
     spec:
+      {{- if hasKey $job "backoffLimit" }}
+      backoffLimit: {{ $job.backoffLimit }}
+      {{- end }}
+      {{- if hasKey $job "activeDeadlineSeconds" }}
+      activeDeadlineSeconds: {{ $job.activeDeadlineSeconds }}
+      {{- end }}
       template:
         metadata:
           labels:
@@ -44,11 +54,16 @@ spec:
           - name: {{ $job.name }}
             image: "{{ .Values.global.deployment.image.uri }}"
             imagePullPolicy: {{ .Values.global.deployment.image.pullPolicy | quote }}
+            {{- $k8sEnv := include "charts-common.env.k8sSecrets" . }}
+            {{- if or .Values.global.deployment.env $k8sEnv }}
             env:
-              {{- toYaml .Values.global.deployment.env | nindent 12 }}
-              {{- with include "charts-common.env.k8sSecrets" . -}}
-              {{ . | nindent 12 }}
+              {{- with .Values.global.deployment.env }}
+              {{- toYaml . | nindent 12 }}
               {{- end }}
+              {{- with $k8sEnv }}
+              {{- . | nindent 12 }}
+              {{- end }}
+            {{- end }}
             {{- with $job.command }}
             command: {{ toYaml . | nindent 12 }}
             {{- end }}

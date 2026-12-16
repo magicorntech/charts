@@ -1,5 +1,25 @@
 # Changelog
 
+## [2.8.0]
+
+### Added
+
+- **`global.cronjobs[]`: `startingDeadlineSeconds`, `backoffLimit`,
+  `activeDeadlineSeconds`** (deployment and statefulset umbrellas). All
+  optional; when a key is absent nothing is rendered and Kubernetes defaults
+  apply, so existing values render unchanged. `backoffLimit: 0` (no retries)
+  is rendered — the keys are checked with `hasKey`, not truthiness. Schema:
+  non-negative integers, `activeDeadlineSeconds` at least 1. Until now these
+  had to be added with `kubectl patch` after every `helm upgrade`.
+
+### Fixed
+
+- **CronJob with an empty `global.deployment.env` rendered invalid YAML**
+  (`env:` followed by a mis-indented `[]`, a parse error on `helm template`).
+  `env` is now omitted when there is neither `deployment.env` nor a
+  `k8sSecrets` entry, and `k8sSecrets` env vars render on their own when
+  `deployment.env` is empty.
+
 ## [2.7.1]
 
 ### Fixed
