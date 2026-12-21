@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.9.0]
+
+### Added
+
+- **`global.execGuard`** (deployment and statefulset umbrellas). Opt-in;
+  denies `kubectl exec` / `attach` / `debug` into the release's own pods for
+  every user, cluster admins included, via a built-in `ValidatingAdmissionPolicy`
+  + binding (Kubernetes >= 1.30, cluster-scoped objects named
+  `exec-guard.<namespace>.<release>`). Matches the release's pod names in its
+  namespace only; `exemptUsers` keeps exact usernames allowed, `actions`
+  switches to `Warn` / `Audit` for a dry run. Off by default, so existing
+  values render unchanged.
+
 ## [2.8.0]
 
 ### Added

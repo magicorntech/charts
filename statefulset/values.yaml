@@ -117,6 +117,16 @@ global:
     ingress: null
     egress: null
 
+  # Deny kubectl exec / attach / debug into this release's own pods, for every
+  # user (cluster admins included). Off by default. Built-in ValidatingAdmissionPolicy
+  # (Kubernetes >= 1.30); cluster-scoped, so the deployer needs rights on
+  # validatingadmissionpolicies(+bindings). exemptUsers: exact usernames still
+  # allowed. actions: [Deny] blocks; [Warn] / [Audit] only report (dry run).
+  execGuard:
+    enabled: false
+    exemptUsers: []
+    actions: [Deny]
+
   configMap:
     enabled: false
     name: ""
