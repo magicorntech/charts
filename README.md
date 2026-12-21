@@ -107,7 +107,7 @@ helm upgrade --install --create-namespace \
   $APP_NAME oci://public.ecr.aws/magicorn/charts-deployment \
   -f values-example.yaml \
   -n $APP_NAME-$ENVIRONMENT \
-  --version 2.7.1
+  --version 2.8.0
 ```
 
 #### StatefulSet Chart (Stateful Applications)
@@ -119,7 +119,7 @@ helm upgrade --install --create-namespace \
   $APP_NAME oci://public.ecr.aws/magicorn/charts-statefulset \
   -f values-example.yaml \
   -n $APP_NAME-$ENVIRONMENT \
-  --version 2.7.1
+  --version 2.8.0
 ```
 
 ## Configuration
@@ -164,6 +164,37 @@ Charts use the following value resolution order:
 1. **Global values** (`global:` key) - shared across all charts
 2. **Chart-specific values** - override global values for specific charts
 3. **Command-line overrides** (`--set` flags) - highest priority
+
+### Scheduled jobs (`global.cronjobs`)
+
+A list of CronJobs. Every entry uses the release's image (`global.deployment.image`),
+env, `k8sSecrets`, `configMap` mount and ServiceAccount; the per-job keys are:
+
+```yaml
+global:
+  cronjobs:
+    - name: export-dsp            # CronJob name: <release>-<name>
+      enabled: true
+      schedule: "*/5 * * * *"
+      command: ["/app/job"]       # optional
+      args: []                    # optional
+      concurrencyPolicy: Forbid
+      successfulJobsHistoryLimit: 3
+      failedJobsHistoryLimit: 5
+      restartPolicy: Never
+      resources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits: { memory: 256Mi }
+      # since 2.8.0, all optional (omitted -> Kubernetes defaults):
+      startingDeadlineSeconds: 240  # skip a run that cannot start within 240s of its schedule
+      backoffLimit: 0               # retries of a failed run (Kubernetes default 6); 0 is rendered
+      activeDeadlineSeconds: 240    # terminate a run still going after 240s
+```
+
+Without `activeDeadlineSeconds` a hung run never ends, and with
+`concurrencyPolicy: Forbid` it blocks every later run. Without
+`startingDeadlineSeconds` the CronJob controller stops scheduling a job that has
+missed more than 100 runs.
 
 ### Post-deployment hooks (`global.posthooks`)
 

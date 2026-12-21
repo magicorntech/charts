@@ -116,3 +116,62 @@ tests:
               secretKeyRef:
                 name: shared-secrets
                 key: API_KEY
+
+  - it: NEW (2.8.0) - startingDeadlineSeconds, backoffLimit and activeDeadlineSeconds are omitted when not set
+    asserts:
+      - notExists:
+          path: spec.startingDeadlineSeconds
+      - notExists:
+          path: spec.jobTemplate.spec.backoffLimit
+      - notExists:
+          path: spec.jobTemplate.spec.activeDeadlineSeconds
+
+  - it: NEW (2.8.0) - startingDeadlineSeconds, backoffLimit and activeDeadlineSeconds render when set, including backoffLimit 0
+    set:
+      global.cronjobs:
+        - name: cron1
+          enabled: true
+          schedule: "*/5 * * * *"
+          resources: {}
+          failedJobsHistoryLimit: 5
+          successfulJobsHistoryLimit: 3
+          concurrencyPolicy: Forbid
+          restartPolicy: Never
+          startingDeadlineSeconds: 240
+          backoffLimit: 0
+          activeDeadlineSeconds: 600
+    asserts:
+      - equal:
+          path: spec.startingDeadlineSeconds
+          value: 240
+      - equal:
+          path: spec.jobTemplate.spec.backoffLimit
+          value: 0
+      - equal:
+          path: spec.jobTemplate.spec.activeDeadlineSeconds
+          value: 600
+
+  - it: FIXED (2.8.0) - an empty deployment.env without k8sSecrets omits env instead of rendering invalid YAML
+    set:
+      global.deployment.env: []
+    asserts:
+      - hasDocuments:
+          count: 1
+      - notExists:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+
+  - it: FIXED (2.8.0) - an empty deployment.env with k8sSecrets still renders the secret env vars
+    set:
+      global.deployment.env: []
+      global.k8sSecrets.common.enabled: true
+      global.k8sSecrets.common.secretName: shared-secrets
+      global.k8sSecrets.common.keys:
+        - key: API_KEY
+          envName: API_KEY
+    asserts:
+      - lengthEqual:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          count: 1
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env[0].name
+          value: API_KEY

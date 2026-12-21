@@ -110,7 +110,10 @@
               "enabled": { "type": "boolean" },
               "schedule": { "type": "string" },
               "command": { "type": "array", "items": { "type": "string" } },
-              "args": { "type": "array", "items": { "type": "string" } }
+              "args": { "type": "array", "items": { "type": "string" } },
+              "startingDeadlineSeconds": { "type": "integer", "minimum": 0, "description": "Optional. A run that cannot start within this many seconds of its schedule is skipped." },
+              "backoffLimit": { "type": "integer", "minimum": 0, "description": "Optional. Retries of a failed run (Kubernetes default 6); 0 = no retries." },
+              "activeDeadlineSeconds": { "type": "integer", "minimum": 1, "description": "Optional. A run still going after this many seconds is terminated." }
             }
           }
         },
