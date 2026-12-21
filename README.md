@@ -107,7 +107,7 @@ helm upgrade --install --create-namespace \
   $APP_NAME oci://public.ecr.aws/magicorn/charts-deployment \
   -f values-example.yaml \
   -n $APP_NAME-$ENVIRONMENT \
-  --version 2.8.0
+  --version 2.9.0
 ```
 
 #### StatefulSet Chart (Stateful Applications)
@@ -119,7 +119,7 @@ helm upgrade --install --create-namespace \
   $APP_NAME oci://public.ecr.aws/magicorn/charts-statefulset \
   -f values-example.yaml \
   -n $APP_NAME-$ENVIRONMENT \
-  --version 2.8.0
+  --version 2.9.0
 ```
 
 ## Configuration
@@ -380,6 +380,38 @@ global:
 - Once a policy selects a pod, everything not listed is denied for that
   direction. Include every legitimate source (load balancer subnets, monitoring,
   other namespaces) before enabling it on a workload in use.
+
+### Exec guard (`global.execGuard`)
+
+Off by default — nothing renders unless you opt in. Denies `kubectl exec`,
+`kubectl attach` and `kubectl debug` (ephemeral containers) into the release's
+own pods, **for every user, cluster admins included** (an admission policy is
+not bypassed by RBAC). Uses the built-in `ValidatingAdmissionPolicy`, so there is
+nothing to install in the cluster; both umbrella charts support it.
+
+```yaml
+global:
+  execGuard:
+    enabled: true
+    exemptUsers:                       # optional: exact usernames still allowed
+    - system:serviceaccount:gitlab-runner:gitlab-runner
+    actions: [Deny]                    # or [Warn] / [Audit] for a dry run
+```
+
+- Requires **Kubernetes >= 1.30** (`admissionregistration.k8s.io/v1`).
+- Renders a `ValidatingAdmissionPolicy` and a binding, both named
+  `exec-guard.<namespace>.<release>`. They are **cluster-scoped**: the identity
+  that runs `helm upgrade` needs create/update/delete on
+  `validatingadmissionpolicies` and `validatingadmissionpolicybindings`.
+- An exec request carries the pod **name**, not its labels, so the policy
+  matches pod names: `<release>-<hash>-<5 chars>` (Deployment, Argo Rollout) and
+  `<release>-<ordinal>` (StatefulSet), in the release namespace only. The
+  patterns are anchored, so a sibling release such as `<release>-job` is not
+  affected. CronJob and hook pods are not covered.
+- `kubectl cp` uses exec, so it is blocked too. `kubectl logs` and
+  `port-forward` are not affected.
+- To open a pod again, set `enabled: false` (or add your user to
+  `exemptUsers`) and upgrade.
 
 ### Azure (AKS)
 

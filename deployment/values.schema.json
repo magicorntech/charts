@@ -150,6 +150,15 @@
             "egress": { "oneOf": [ { "type": "array", "items": { "type": "object" } }, { "type": "null" } ] }
           }
         },
+        "execGuard": {
+          "type": "object",
+          "description": "Deny kubectl exec / attach / debug into the release's own pods (built-in ValidatingAdmissionPolicy, Kubernetes >= 1.30). Off by default. exemptUsers: exact usernames still allowed; actions: Deny, or Warn / Audit for a dry run.",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "exemptUsers": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "actions": { "type": "array", "minItems": 1, "items": { "type": "string", "enum": ["Deny", "Warn", "Audit"] } }
+          }
+        },
         "posthooks": {
           "type": "array",
           "items": {

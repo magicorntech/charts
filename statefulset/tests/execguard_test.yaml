@@ -1,0 +1,126 @@
+suite: execGuard (statefulset umbrella — optional, opt-in)
+templates:
+  - templates/execguard.yaml
+values:
+  - ../../ci/scenarios/statefulset/aws-full.yaml
+release:
+  name: user-service
+  namespace: distro-dev
+tests:
+  - it: disabled (default) renders nothing
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: enabled renders a policy and a binding named after namespace and release
+    set:
+      global.execGuard.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: ValidatingAdmissionPolicy
+        documentIndex: 0
+      - isKind:
+          of: ValidatingAdmissionPolicyBinding
+        documentIndex: 1
+      - equal:
+          path: apiVersion
+          value: admissionregistration.k8s.io/v1
+      - equal:
+          path: metadata.name
+          value: exec-guard.distro-dev.user-service
+      - equal:
+          path: spec.policyName
+          value: exec-guard.distro-dev.user-service
+        documentIndex: 1
+
+  - it: matches exec / attach (CONNECT) and kubectl debug (ephemeralcontainers UPDATE)
+    set:
+      global.execGuard.enabled: true
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules[0].operations
+          value: [CONNECT]
+      - equal:
+          path: spec.matchConstraints.resourceRules[0].resources
+          value: [pods/exec, pods/attach]
+      - equal:
+          path: spec.matchConstraints.resourceRules[1].operations
+          value: [UPDATE]
+      - equal:
+          path: spec.matchConstraints.resourceRules[1].resources
+          value: [pods/ephemeralcontainers]
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+
+  - it: denies only the release's own pod names (anchored, so sibling releases like user-service-job stay out)
+    set:
+      global.execGuard.enabled: true
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.validations[0].expression
+          value: "!request.name.matches('^user-service-([a-z0-9]{1,10}-[a-z0-9]{5}|[0-9]+)$')"
+
+  - it: binding is limited to the release namespace and denies by default
+    set:
+      global.execGuard.enabled: true
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels
+          value:
+            kubernetes.io/metadata.name: distro-dev
+      - equal:
+          path: spec.validationActions
+          value: [Deny]
+
+  - it: no exemptUsers renders no matchConditions
+    set:
+      global.execGuard.enabled: true
+    documentIndex: 0
+    asserts:
+      - notExists:
+          path: spec.matchConditions
+
+  - it: exemptUsers become a matchCondition on the exact usernames
+    set:
+      global.execGuard.enabled: true
+      global.execGuard.exemptUsers:
+        - system:serviceaccount:gitlab-runner:gitlab-runner
+        - admin@example.com
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.matchConditions[0].expression
+          value: '!(request.userInfo.username in ["system:serviceaccount:gitlab-runner:gitlab-runner","admin@example.com"])'
+
+  - it: actions can switch the binding to a dry run (Warn + Audit)
+    set:
+      global.execGuard.enabled: true
+      global.execGuard.actions: [Warn, Audit]
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.validationActions
+          value: [Warn, Audit]
+
+  - it: an unknown action is rejected
+    set:
+      global.execGuard.enabled: true
+      global.execGuard.actions: [Block]
+    asserts:
+      - failedTemplate: {}
+
+  - it: dots in the release name are escaped in the pod-name pattern
+    set:
+      global.execGuard.enabled: true
+      global.fullnameOverride: api.v2
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.validations[0].expression
+          value: "!request.name.matches('^api[.]v2-([a-z0-9]{1,10}-[a-z0-9]{5}|[0-9]+)$')"
