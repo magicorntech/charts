@@ -107,7 +107,7 @@ helm upgrade --install --create-namespace \
   $APP_NAME oci://public.ecr.aws/magicorn/charts-deployment \
   -f values-example.yaml \
   -n $APP_NAME-$ENVIRONMENT \
-  --version 2.9.0
+  --version 2.9.1
 ```
 
 #### StatefulSet Chart (Stateful Applications)
@@ -119,7 +119,7 @@ helm upgrade --install --create-namespace \
   $APP_NAME oci://public.ecr.aws/magicorn/charts-statefulset \
   -f values-example.yaml \
   -n $APP_NAME-$ENVIRONMENT \
-  --version 2.9.0
+  --version 2.9.1
 ```
 
 ## Configuration
@@ -404,10 +404,13 @@ global:
   that runs `helm upgrade` needs create/update/delete on
   `validatingadmissionpolicies` and `validatingadmissionpolicybindings`.
 - An exec request carries the pod **name**, not its labels, so the policy
-  matches pod names: `<release>-<hash>-<5 chars>` (Deployment, Argo Rollout) and
-  `<release>-<ordinal>` (StatefulSet), in the release namespace only. The
-  patterns are anchored, so a sibling release such as `<release>-job` is not
-  affected. CronJob and hook pods are not covered.
+  matches pod names: `<release>-<hash>-<5 chars>` (Deployment, Argo Rollout),
+  `<release>-<ordinal>` (StatefulSet), and the pods of every enabled cronjob,
+  prehook and posthook, in the release namespace only. The patterns are
+  anchored, so a sibling release such as `<release>-job` is not affected.
+- Not covered: a Job started by hand under its own name
+  (`kubectl create job --from=cronjob/...`), and Deployment pods of a release
+  whose name is longer than 46 characters (Kubernetes shortens those pod names).
 - `kubectl cp` uses exec, so it is blocked too. `kubectl logs` and
   `port-forward` are not affected.
 - To open a pod again, set `enabled: false` (or add your user to

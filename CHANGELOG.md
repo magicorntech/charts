@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.9.1]
+
+### Fixed
+
+- **`global.execGuard` now covers job pods** (deployment and statefulset
+  umbrellas). In 2.9.0 the pods of `global.cronjobs[]` were not matched, so
+  `kubectl exec` still worked while a job was running; the same was true for
+  `global.posthooks[]` whose name has a dash or more than 10 characters. Every
+  enabled cronjob and posthook now adds its own pod-name rule. Releases without
+  `execGuard`, or without enabled jobs, render unchanged.
+
 ## [2.9.0]
 
 ### Added
