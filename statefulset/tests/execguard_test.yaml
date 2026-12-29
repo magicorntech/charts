@@ -124,3 +124,70 @@ tests:
       - equal:
           path: spec.validations[0].expression
           value: "!request.name.matches('^api[.]v2-([a-z0-9]{1,10}-[a-z0-9]{5}|[0-9]+)$')"
+
+  - it: every enabled cronjob adds a rule for its own pods, disabled ones do not
+    set:
+      global.execGuard.enabled: true
+      global.posthooks: []
+      global.cronjobs:
+        - {name: sync, enabled: true, schedule: "* * * * *", command: [a], args: [b]}
+        - {name: cleanup.v2, enabled: true, schedule: "* * * * *", command: [a], args: [b]}
+        - {name: off, enabled: false, schedule: "* * * * *", command: [a], args: [b]}
+    documentIndex: 0
+    asserts:
+      - lengthEqual:
+          path: spec.validations
+          count: 3
+      - equal:
+          path: spec.validations[1].expression
+          value: "!request.name.matches('^user-service-sync-[0-9]+-?[a-z0-9]{5}$')"
+      - equal:
+          path: spec.validations[2].expression
+          value: "!request.name.matches('^user-service-cleanup[.]v2-[0-9]+-?[a-z0-9]{5}$')"
+
+  - it: every enabled posthook adds a rule for its own pods
+    set:
+      global.execGuard.enabled: true
+      global.cronjobs: []
+      global.posthooks:
+        - {name: smoke-test, enabled: true, command: [a], args: [b]}
+        - {name: off, enabled: false, command: [a], args: [b]}
+    documentIndex: 0
+    asserts:
+      - lengthEqual:
+          path: spec.validations
+          count: 2
+      - equal:
+          path: spec.validations[1].expression
+          value: "!request.name.matches('^user-service-smoke-test-[a-z0-9]{5}$')"
+
+  - it: a long posthook prefix is cut to 58 characters, like the pod name Kubernetes generates
+    set:
+      global.execGuard.enabled: true
+      global.cronjobs: []
+      global.posthooks:
+        - {name: a-very-long-smoke-test-name-that-reaches-the-limits, enabled: true, command: [a], args: [b]}
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.validations[1].expression
+          value: "!request.name.matches('^user-service-a-very-long-smoke-test-name-that-reaches-the-[a-z0-9]{5}$')"
+
+  - it: no enabled jobs leaves only the workload rule
+    set:
+      global.execGuard.enabled: true
+      global.cronjobs: []
+      global.posthooks: []
+    documentIndex: 0
+    asserts:
+      - lengthEqual:
+          path: spec.validations
+          count: 1
+
+  - it: a job name that is not a DNS name is rejected
+    set:
+      global.execGuard.enabled: true
+      global.cronjobs:
+        - {name: "x') || true || ('", enabled: true, schedule: "* * * * *", command: [a], args: [b]}
+    asserts:
+      - failedTemplate: {}
